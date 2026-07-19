@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scripture Wordle Generator</title>
+<style>
+:root{
+  --bg:#f5f1e7;--panel:#ffffff;--text:#222;--muted:#6b655c;--border:#aaa295;
+  --green:#538d4e;--gold:#b59f3b;--gray:#6b7280;--accent:#5b432f;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--text)}
+main{width:min(800px,95vw);margin:20px auto;padding:20px}
+#setup{background:var(--panel);border:1px solid #d7d0c4;border-radius:16px;padding:18px;margin-bottom:18px}
+.setup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+label{display:block;font-weight:700}
+input,select{width:100%;margin-top:6px;padding:10px 12px;border:1px solid var(--border);border-radius:9px;font-size:16px;background:#fff}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:15px}
+button{border:1px solid #8c8377;border-radius:9px;padding:10px 16px;background:#fff;font-weight:700;cursor:pointer}
+.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+#game{display:none}
+#board{width:min(430px,94vw);margin:0 auto;display:grid;gap:7px}
+.row{display:grid;gap:7px}
+.tile{aspect-ratio:1;display:flex;align-items:center;justify-content:center;border:2px solid var(--border);border-radius:7px;background:#fff;font-size:clamp(22px,6vw,34px);font-weight:700;text-transform:uppercase}
+.filled{border-color:#333}
+.correct{background:var(--green)!important;border-color:var(--green)!important;color:#fff}
+.present{background:var(--gold)!important;border-color:var(--gold)!important;color:#fff}
+.absent{background:var(--gray)!important;border-color:var(--gray)!important;color:#fff}
+#message{text-align:center;min-height:28px;margin:15px 0 10px;font-weight:700}
+#hintBox{text-align:center;color:var(--muted);margin-bottom:12px}
+#keyboard{max-width:650px;margin:0 auto;display:grid;gap:7px}
+.keyrow{display:flex;justify-content:center;gap:5px}
+.key{flex:1;max-width:52px;padding:13px 3px;border:1px solid #aaa;border-radius:7px;background:#dedbd3;font-weight:700}
+.key.wide{max-width:80px;font-size:12px}
+.controls{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:16px}
+.legend{text-align:center;margin-top:14px;color:var(--muted);font-size:14px}
+#celebration{display:none;text-align:center;margin-top:18px;padding:16px;border-left:5px solid var(--gold);background:#f4ecd1;border-radius:8px}
+.confetti{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.confetti span{position:absolute;top:-20px;width:10px;height:18px;background:var(--accent);animation:fall 1.8s linear forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg);opacity:.2}}
+@media(max-width:620px){.setup-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<section id="setup">
+  <div class="setup-grid">
+    <label>
+      Answer word
+      <input id="answerInput" type="text" maxlength="12" value="TRUST" autocomplete="off">
+    </label>
+    <label>
+      Number of guesses
+      <select id="guessCount">
+        <option>5</option>
+        <option selected>6</option>
+        <option>7</option>
+        <option>8</option>
+      </select>
+    </label>
+    <label style="grid-column:1/-1">
+      Optional hint
+      <input id="hintInput" type="text" value="A central theme in Hezekiah's response to Assyria." autocomplete="off">
+    </label>
+  </div>
+  <div class="actions">
+    <button id="startBtn" class="primary" type="button">Start Game</button>
+    <button id="clearHintBtn" type="button">Clear Hint</button>
+  </div>
+</section>
+
+<section id="game">
+  <div id="board" aria-label="Word guessing board"></div>
+  <p id="message" aria-live="polite">Enter a word.</p>
+  <p id="hintBox"></p>
+  <div id="keyboard"></div>
+  <div class="controls">
+    <button id="submitBtn" class="primary" type="button">Submit Guess</button>
+    <button id="restartBtn" type="button">Restart</button>
+    <button id="newGameBtn" type="button">New Word</button>
+    <button id="hintBtn" type="button">Show Hint</button>
+  </div>
+  <p class="legend">Green = correct place · Gold = wrong place · Gray = not in the word</p>
+  <div id="celebration"></div>
+</section>
+<div id="confetti" class="confetti"></div>
+</main>
+
+<script>
+let answer="TRUST", maxRows=6, guesses=[], row=0, col=0, gameOver=false, keyStates={}, hint="";
+const board=document.getElementById("board");
+const keyboard=document.getElementById("keyboard");
+const message=document.getElementById("message");
+const hintBox=document.getElementById("hintBox");
+const celebration=document.getElementById("celebration");
+const setup=document.getElementById("setup");
+const game=document.getElementById("game");
+
+function cleanAnswer(value){
+  return value.toUpperCase().replace(/[^A-Z]/g,"").slice(0,12);
+}
+function startGame(){
+  answer=cleanAnswer(document.getElementById("answerInput").value);
+  if(answer.length<3){
+    alert("Please enter a word with at least 3 letters.");
+    return;
+  }
+  document.getElementById("answerInput").value=answer;
+  maxRows=Number(document.getElementById("guessCount").value);
+  hint=document.getElementById("hintInput").value.trim();
+  setup.style.display="none";
+  game.style.display="block";
+  buildGame();
+}
+function buildGame(){
+  guesses=Array.from({length:maxRows},()=>Array(answer.length).fill(""));
+  row=0;col=0;gameOver=false;keyStates={};
+  board.innerHTML=""; keyboard.innerHTML="";
+  hintBox.textContent=""; celebration.style.display="none"; celebration.textContent="";
+  message.textContent=`Enter a ${answer.length}-letter word.`;
+  board.style.gridTemplateRows=`repeat(${maxRows},1fr)`;
+  for(let r=0;r<maxRows;r++){
+    const re=document.createElement("div");
+    re.className="row";
+    re.dataset.row=r;
+    re.style.gridTemplateColumns=`repeat(${answer.length},1fr)`;
+    for(let c=0;c<answer.length;c++){
+      const t=document.createElement("div");
+      t.className="tile";
+      t.dataset.row=r;t.dataset.col=c;
+      re.appendChild(t);
+    }
+    board.appendChild(re);
+  }
+  ["QWERTYUIOP","ASDFGHJKL","ZXCVBNM"].forEach((letters,i)=>{
+    const kr=document.createElement("div");kr.className="keyrow";
+    if(i===2)kr.appendChild(makeKey("ENTER",true));
+    [...letters].forEach(l=>kr.appendChild(makeKey(l,false)));
+    if(i===2)kr.appendChild(makeKey("⌫",true));
+    keyboard.appendChild(kr);
+  });
+}
+function makeKey(label,wide){
+  const b=document.createElement("button");
+  b.type="button";b.textContent=label;b.dataset.key=label;
+  b.className="key"+(wide?" wide":"");
+  b.addEventListener("click",()=>handle(label));
+  return b;
+}
+function tile(r,c){return board.querySelector(`[data-row="${r}"] [data-col="${c}"]`)}
+function handle(k){
+  if(gameOver)return;
+  if(k==="ENTER")submit();
+  else if(k==="⌫"||k==="BACKSPACE")back();
+  else if(/^[A-Z]$/.test(k))add(k);
+}
+function add(letter){
+  if(col>=answer.length)return;
+  guesses[row][col]=letter;
+  const t=tile(row,col);t.textContent=letter;t.classList.add("filled");
+  col++;
+}
+function back(){
+  if(col<=0)return;
+  col--;
+  guesses[row][col]="";
+  const t=tile(row,col);t.textContent="";t.classList.remove("filled");
+}
+function score(guess){
+  const result=Array(answer.length).fill("absent");
+  const remaining=[...answer];
+  for(let i=0;i<answer.length;i++){
+    if(guess[i]===answer[i]){result[i]="correct";remaining[i]=null;}
+  }
+  for(let i=0;i<answer.length;i++){
+    if(result[i]==="correct")continue;
+    const j=remaining.indexOf(guess[i]);
+    if(j!==-1){result[i]="present";remaining[j]=null;}
+  }
+  return result;
+}
+function updateKey(letter,state){
+  const rank={absent:1,present:2,correct:3};
+  if((rank[keyStates[letter]]||0)>=rank[state])return;
+  keyStates[letter]=state;
+  const k=keyboard.querySelector(`[data-key="${letter}"]`);
+  if(k){k.classList.remove("absent","present","correct");k.classList.add(state);}
+}
+function submit(){
+  const guess=guesses[row].join("");
+  if(guess.length!==answer.length){
+    message.textContent=`Your guess must contain ${answer.length} letters.`;
+    return;
+  }
+  const currentRow=row;
+  const result=score(guess);
+  result.forEach((state,i)=>{
+    setTimeout(()=>tile(currentRow,i).classList.add(state),i*120);
+    updateKey(guess[i],state);
+  });
+  if(guess===answer){
+    gameOver=true;
+    setTimeout(()=>{
+      message.textContent="Correct!";
+      celebration.innerHTML=`<strong>${answer}</strong>`;
+      celebration.style.display="block";
+      launchConfetti();
+    },answer.length*130);
+    return;
+  }
+  row++;col=0;
+  if(row>=maxRows){
+    gameOver=true;
+    setTimeout(()=>{
+      message.textContent=`The word was ${answer}.`;
+      celebration.textContent=answer;
+      celebration.style.display="block";
+    },answer.length*130);
+  }else{
+    message.textContent=`${maxRows-row} guesses remaining.`;
+  }
+}
+function launchConfetti(){
+  const box=document.getElementById("confetti");
+  box.innerHTML="";
+  for(let i=0;i<45;i++){
+    const s=document.createElement("span");
+    s.style.left=Math.random()*100+"vw";
+    s.style.animationDelay=Math.random()*.5+"s";
+    s.style.transform=`rotate(${Math.random()*360}deg)`;
+    box.appendChild(s);
+  }
+  setTimeout(()=>box.innerHTML="",2500);
+}
+document.getElementById("startBtn").addEventListener("click",startGame);
+document.getElementById("clearHintBtn").addEventListener("click",()=>document.getElementById("hintInput").value="");
+document.getElementById("submitBtn").addEventListener("click",submit);
+document.getElementById("restartBtn").addEventListener("click",buildGame);
+document.getElementById("newGameBtn").addEventListener("click",()=>{
+  game.style.display="none";
+  setup.style.display="block";
+});
+document.getElementById("hintBtn").addEventListener("click",()=>{
+  hintBox.textContent=hint || "No hint was entered for this word.";
+});
+document.addEventListener("keydown",e=>{
+  if(setup.style.display!=="none")return;
+  if(e.key==="Enter")handle("ENTER");
+  else if(e.key==="Backspace")handle("BACKSPACE");
+  else if(/^[a-zA-Z]$/.test(e.key))handle(e.key.toUpperCase());
+});
+</script>
+</body>
+</html>
